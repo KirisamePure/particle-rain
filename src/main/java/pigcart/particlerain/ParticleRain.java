@@ -155,6 +155,13 @@ public class ParticleRain {
         ) {
             SoundEvent sound = above ? ParticleRain.WEATHER_SANDSTORM_ABOVE : ParticleRain.WEATHER_SANDSTORM;
             level.playLocalSound(rainPos, sound, SoundSource.WEATHER, getConfig().sound.windVolume, above ? 0.5F : 1.0F, false);
+        } else if (precipitation == Biome.Precipitation.RAIN) {
+            // layer wind over the rain during thunderstorms, fading with the storm
+            float volume = getConfig().sound.windVolume * level.getThunderLevel(1);
+            if (volume > 0) {
+                SoundEvent sound = above ? ParticleRain.WEATHER_SANDSTORM_ABOVE : ParticleRain.WEATHER_SANDSTORM;
+                level.playLocalSound(rainPos, sound, SoundSource.WEATHER, volume, above ? 0.5F : 1.0F, false);
+            }
         }
 
         // have to cancel rain sounds when necessary because of bypassing the initial precipitation check
