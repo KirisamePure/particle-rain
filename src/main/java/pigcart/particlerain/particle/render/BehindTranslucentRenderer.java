@@ -58,7 +58,7 @@ public class BehindTranslucentRenderer {
         hasDepth = false;
         final Minecraft minecraft = Minecraft.getInstance();
         if (ParticleSpawner.particleCount <= 0
-                || minecraft.levelRenderer.getParticlesTarget() != null // fabulous graphics already sorts this out
+                || Minecraft.useShaderTransparency() // fabulous graphics already sorts this out
                 || IrisCompat.shadersEnabled() // shader packs control particle ordering themselves
         ) return;
         final RenderTarget main = minecraft.getMainRenderTarget();
