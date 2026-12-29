@@ -20,9 +20,7 @@
     "access.ParticleEngineAccessor",
     "access.SingleQuadParticleAccessor",
     "render.ClientLevelMixin",
-    "render.LevelRendererMixin",
     "render.ParticleEngineMixin",
-    "render.ParticleFeatureRendererMixin",
     "render.SpriteLoaderMixin",
     "render.WeatherEffectRendererMixin",
     "tint.WaterDropParticleMixin"
