@@ -8,7 +8,6 @@ import net.minecraft.client.particle.ParticleRenderType;
 import net.minecraft.client.particle.TextureSheetParticle;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 //?}
-import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -30,6 +29,13 @@ public abstract class WeatherParticle extends /*? if >=1.21.9 {*/ /*SingleQuadPa
     protected BlockPos.MutableBlockPos oPos;
     boolean doCollisionAnim = false;
     float oQuadSize;
+    // reused every frame. per instance rather than static in case another mod renders particles off-thread
+    protected final Quaternionf rotation = new Quaternionf();
+    //? if <=1.20.1 {
+    private final Vector3f scratchVertex = new Vector3f();
+    //?}
+    private static final int LIGHT_NOT_CACHED = -1;
+    private int cachedLight = LIGHT_NOT_CACHED;
 
     protected WeatherParticle(ClientLevel level, double x, double y, double z, TextureAtlasSprite sprite) {
         super(level, x, y, z /*? if >=1.21.9 {*//*,sprite*//*?}*/);
@@ -63,6 +69,7 @@ public abstract class WeatherParticle extends /*? if >=1.21.9 {*/ /*SingleQuadPa
     @Override
     public void tick() {
         super.tick();
+        cachedLight = LIGHT_NOT_CACHED;
         oQuadSize = quadSize;
         pos.set(x, y, z);
         if (doCollisionAnim) {
@@ -86,16 +93,22 @@ public abstract class WeatherParticle extends /*? if >=1.21.9 {*/ /*SingleQuadPa
         return Mth.lerp(scaleFactor, oQuadSize, quadSize);
     }
 
+    // light is sampled from the particle's position, which only changes when it ticks
+    @Override
+    public int getLightColor(float tickPercent) {
+        if (cachedLight == LIGHT_NOT_CACHED) cachedLight = super.getLightColor(tickPercent);
+        return cachedLight;
+    }
+
     public abstract void tickCollisionAnim();
 
-    public Quaternionf turnBackfaceFlipways(Quaternionf quaternion, Vector3f cameraOffset) {
-        Vector3f normal = new Vector3f(0, 0, 1);
-        normal.rotate(quaternion).normalize();
-        float dot = normal.dot(cameraOffset);
-        if (dot > 0) {
-            return quaternion.mul(Axis.YP.rotation(Mth.PI));
-        }
-        else return quaternion;
+    public Quaternionf turnBackfaceFlipways(Quaternionf q, float offsetX, float offsetY, float offsetZ) {
+        // the direction the quad is facing, (0, 0, 1) rotated by q
+        float normalX = 2 * (q.x * q.z + q.w * q.y);
+        float normalY = 2 * (q.y * q.z - q.w * q.x);
+        float normalZ = 1 - 2 * (q.x * q.x + q.y * q.y);
+        float dot = normalX * offsetX + normalY * offsetY + normalZ * offsetZ;
+        return dot > 0 ? q.rotateY(Mth.PI) : q;
     }
 
     //? if <=1.20.1 {
@@ -108,24 +121,15 @@ public abstract class WeatherParticle extends /*? if >=1.21.9 {*/ /*SingleQuadPa
         float v1 = this.getV1();
         int lightColor = this.getLightColor(tickPercent);
 
-        Vector3f[] vector3fs = new Vector3f[]{
-                new Vector3f(-1.0F, -1.0F, 0.0F),
-                new Vector3f(-1.0F, 1.0F, 0.0F),
-                new Vector3f(1.0F, 1.0F, 0.0F),
-                new Vector3f(1.0F, -1.0F, 0.0F)};
+        addVertex(vertexConsumer, quaternionf, x, y, z, -1.0F, -1.0F, size, u1, v1, lightColor);
+        addVertex(vertexConsumer, quaternionf, x, y, z, -1.0F, 1.0F, size, u1, v0, lightColor);
+        addVertex(vertexConsumer, quaternionf, x, y, z, 1.0F, 1.0F, size, u0, v0, lightColor);
+        addVertex(vertexConsumer, quaternionf, x, y, z, 1.0F, -1.0F, size, u0, v1, lightColor);
+    }
 
-        for(int k = 0; k < 4; ++k) {
-            Vector3f vector3f = vector3fs[k];
-            vector3f.rotate(quaternionf);
-            vector3f.mul(size);
-            vector3f.add(x, y, z);
-        }
-
-        vertexConsumer.vertex(vector3fs[0].x(), vector3fs[0].y(), vector3fs[0].z()).uv(u1, v1).color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(lightColor).endVertex();
-        vertexConsumer.vertex(vector3fs[1].x(), vector3fs[1].y(), vector3fs[1].z()).uv(u1, v0).color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(lightColor).endVertex();
-        vertexConsumer.vertex(vector3fs[2].x(), vector3fs[2].y(), vector3fs[2].z()).uv(u0, v0).color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(lightColor).endVertex();
-        vertexConsumer.vertex(vector3fs[3].x(), vector3fs[3].y(), vector3fs[3].z()).uv(u0, v1).color(this.rCol, this.gCol, this.bCol, this.alpha).uv2(lightColor).endVertex();
-
+    protected void addVertex(VertexConsumer buffer, Quaternionf quaternion, float x, float y, float z, float xOffset, float yOffset, float size, float u, float v, int packedLight) {
+        Vector3f vec = scratchVertex.set(xOffset, yOffset, 0.0F).rotate(quaternion).mul(size).add(x, y, z);
+        buffer.vertex(vec.x(), vec.y(), vec.z()).uv(u, v).color(rCol, gCol, bCol, alpha).uv2(packedLight).endVertex();
     }
     //?} else if >=1.21.9 {
     /*public void renderRotatedQuad(QuadParticleRenderState h, Quaternionf quaternion, float offsetX, float offsetY, float offsetZ, float tickPercent) {

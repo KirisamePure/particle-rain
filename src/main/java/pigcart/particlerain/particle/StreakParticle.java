@@ -94,8 +94,8 @@ public class StreakParticle extends CustomParticle {
         float y = (float) (Mth.lerp(f, this.yo, this.y) - camPos.y());
         float z = (float) (Mth.lerp(f, this.zo, this.z) - camPos.z());
 
-        Quaternionf quaternion = new Quaternionf(new AxisAngle4d(direction.get2DDataValue() * Mth.HALF_PI, 0, 1, 0));
-        this.turnBackfaceFlipways(quaternion, new Vector3f(x, y, z));
+        Quaternionf quaternion = rotation.rotationY(direction.get2DDataValue() * Mth.HALF_PI);
+        this.turnBackfaceFlipways(quaternion, x, y, z);
         this.renderRotatedQuad(h, quaternion, x, y + quadSize, z, f);
     }
 }

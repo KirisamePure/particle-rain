@@ -1,6 +1,5 @@
 package pigcart.particlerain.particle;
 
-import com.mojang.math.Axis;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -11,6 +10,7 @@ import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -50,6 +50,11 @@ public class CustomParticle extends WeatherParticle {
             "particlerain:rain_12", "particlerain:rain_13", "particlerain:rain_14", "particlerain:rain_15",
             "particlerain:heavy_rain_0", "particlerain:heavy_rain_1","particlerain:heavy_rain_2", "particlerain:heavy_rain_3"
     );
+    /// These mods add collision that isn't part of the level's own blocks, so the heightmap doesn't account for it
+    private static final boolean HEIGHTMAP_IS_RELIABLE = !VersionUtil.isModLoaded("sable") && !VersionUtil.isModLoaded("valkyrienskies");
+    /// Checking more columns than this isn't worth it over raycasting
+    private static final int MAX_COLUMNS = 9;
+
     public ParticleData data;
     public float oCollisionAnimProgress = 1;
     public float collisionAnimProgress = 1;
@@ -202,13 +207,36 @@ public class CustomParticle extends WeatherParticle {
         }
     }
 
+    /// True if the path only crosses blocks above the highest non-air block of every column, so can't hit anything
+    private boolean isPathAboveSurface(Vec3 start, Vec3 end) {
+        if (!HEIGHTMAP_IS_RELIABLE) return false;
+        final double margin = 1.0E-5; // raycasts extend very slightly past each end
+        int minX = Mth.floor(Math.min(start.x, end.x) - margin);
+        int maxX = Mth.floor(Math.max(start.x, end.x) + margin);
+        int minZ = Mth.floor(Math.min(start.z, end.z) - margin);
+        int maxZ = Mth.floor(Math.max(start.z, end.z) + margin);
+        if ((long) (maxX - minX + 1) * (maxZ - minZ + 1) > MAX_COLUMNS) return false;
+        int minY = Mth.floor(Math.min(start.y, end.y) - margin);
+        for (int blockX = minX; blockX <= maxX; blockX++) {
+            for (int blockZ = minZ; blockZ <= maxZ; blockZ++) {
+                int height = level.getHeight(Heightmap.Types.WORLD_SURFACE, blockX, blockZ);
+                // empty columns, unloaded chunks, and servers that send blank heightmaps
+                if (height == 0 || height == -1 || height <= VersionUtil.getMinY(level)) return false;
+                if (minY < height) return false;
+            }
+        }
+        return true;
+    }
+
     public void tickCollisions() {
+        if (doCollisionAnim || (xd == 0 && yd == 0 && zd == 0)) return;
         Vec3 deltaMotion = new Vec3(xd, yd, zd);
         float length = (float) (quadSize + deltaMotion.length());
         Vec3 quadCenterPos = new Vec3(x, y, z);
         Vec3 quadEdgePos = deltaMotion.normalize().multiply(length, length, length).add(x, y, z);
+        if (isPathAboveSurface(quadCenterPos, quadEdgePos)) return;
         final BlockHitResult hitResult = level.clip(VersionUtil.getClipContext(quadCenterPos, quadEdgePos));
-        if (!hitResult.getType().equals(HitResult.Type.MISS) && !doCollisionAnim) {
+        if (!hitResult.getType().equals(HitResult.Type.MISS)) {
             onCollision(hitResult);
         }
     }
@@ -280,59 +308,65 @@ public class CustomParticle extends WeatherParticle {
         float offsetY = (float) (Mth.lerp(tickPercent, this.yo, this.y) - camPos.y());
         float offsetZ = (float) (Mth.lerp(tickPercent, this.zo, this.z) - camPos.z());
 
-        Quaternionf quaternion = new Quaternionf();
-        quaternion.rotateY(Math.atan2(offsetX, offsetZ));
+        Quaternionf quaternion = rotation.rotationY(Math.atan2(offsetX, offsetZ));
         quaternion.rotateZ(Mth.lerp(tickPercent, this.oRoll, this.roll));
-        turnBackfaceFlipways(quaternion, new Vector3f(offsetX, offsetY, offsetZ));
+        turnBackfaceFlipways(quaternion, offsetX, offsetY, offsetZ);
         this.renderRotatedQuad(h, quaternion, offsetX, offsetY, offsetZ, tickPercent);
     }
 
     public void renderRelativeVelocityQuad(VertexConsumer h, Camera camera, float tickPercent) {
         final Vec3 camD = Minecraft.getInstance().getCameraEntity().getDeltaMovement();
-        Vector3f deltaMotion = new Vector3f((float) (this.xd - camD.x), (float) (this.yd - camD.y), (float) (this.zd - camD.z));
-        renderVelocityQuad(h, camera, tickPercent, deltaMotion);
+        renderVelocityQuad(h, camera, tickPercent, (float) (this.xd - camD.x), (float) (this.yd - camD.y), (float) (this.zd - camD.z));
     }
 
     public void renderWorldVelocityQuad(VertexConsumer h, Camera camera, float tickPercent) {
-        Vector3f deltaMotion = new Vector3f((float) xd, (float) yd, (float) zd);
-        renderVelocityQuad(h, camera, tickPercent, deltaMotion);
+        renderVelocityQuad(h, camera, tickPercent, (float) xd, (float) yd, (float) zd);
     }
 
-    public void renderVelocityQuad(VertexConsumer h, Camera camera, float tickPercent, Vector3f deltaMotion) {
+    public void renderVelocityQuad(VertexConsumer h, Camera camera, float tickPercent, float motionX, float motionY, float motionZ) {
         Vec3 camPos = VersionUtil.camPos(camera);
         float offsetX = (float) (Mth.lerp(tickPercent, this.xo, this.x) - camPos.x());
         float offsetY = (float) (Mth.lerp(tickPercent, this.yo, this.y) - camPos.y());
         float offsetZ = (float) (Mth.lerp(tickPercent, this.zo, this.z) - camPos.z());
-        // calculate velocity angle
-        final float angle = velocityAngle(deltaMotion);
-        Vector3f axis = velocityAxis(deltaMotion);
-        Quaternionf quaternion = new Quaternionf(new AxisAngle4f(-angle, axis));
-        // rotate to face camera
-        Vector3f transformedOffset = new Vector3f(offsetX, offsetY, offsetZ);
-        transformedOffset.rotateAxis(angle, axis.x, axis.y, axis.z);
-        quaternion.mul(Axis.YP.rotation(Math.atan2(transformedOffset.x, transformedOffset.z) + Mth.PI));
+        float speedSquared = motionX * motionX + motionY * motionY + motionZ * motionZ;
+        velocityRotation(rotation, motionX, motionY, motionZ, speedSquared, offsetX, offsetY, offsetZ);
         // decide particle length from speed or collision progress
-        float stretchFactor = Math.clamp(0.25F, 1.0F, deltaMotion.lengthSquared());
+        float stretchFactor = Math.clamp(0.25F, 1.0F, speedSquared);
         if (doCollisionAnim) {
             float collisionProg = Mth.lerp(tickPercent, oCollisionAnimProgress, collisionAnimProgress);
             if (collisionProg < stretchFactor) stretchFactor = collisionProg;
         }
         // bung it in the oven
-        renderSquishyRotatedQuad(h, quaternion, offsetX, offsetY, offsetZ, tickPercent, stretchFactor);
+        renderSquishyRotatedQuad(h, rotation, offsetX, offsetY, offsetZ, tickPercent, stretchFactor);
     }
 
-    private static float velocityAngle(Vector3f velocity) {
-        Vector3f direction = new Vector3f(velocity);
-        float length = direction.lengthSquared();
-        if (Float.isFinite(length) && length > 1.0e-20F) direction.normalize();
-        else direction.set(0, -1, 0);
-        return Math.acos(java.lang.Math.max(-1, java.lang.Math.min(1, direction.y)));
-    }
-
-    private static Vector3f velocityAxis(Vector3f velocity) {
-        Vector3f axis = new Vector3f(-velocity.z(), 0, velocity.x());
-        float length = axis.lengthSquared();
-        return Float.isFinite(length) && length > 1.0e-20F ? axis.normalize() : axis.set(1, 0, 0);
+    /// Points the quad along the velocity and turns it around that axis to face the camera.
+    /// Runs for every rain particle every frame, so it works in plain floats to avoid allocating vectors.
+    static void velocityRotation(Quaternionf dest, float motionX, float motionY, float motionZ, float speedSquared, float offsetX, float offsetY, float offsetZ) {
+        // angle between the velocity and straight up. assume falling if there's no usable velocity
+        float cos = -1;
+        if (Float.isFinite(speedSquared) && speedSquared > 1.0e-20F) {
+            cos = Math.clamp(-1.0F, 1.0F, motionY / Math.sqrt(speedSquared));
+        }
+        float sin = Math.sqrt(1 - cos * cos);
+        // horizontal axis perpendicular to the velocity
+        float axisX = 1;
+        float axisZ = 0;
+        float horizontalSquared = motionX * motionX + motionZ * motionZ;
+        if (Float.isFinite(horizontalSquared) && horizontalSquared > 1.0e-20F) {
+            float inverseLength = 1 / Math.sqrt(horizontalSquared);
+            axisX = -motionZ * inverseLength;
+            axisZ = motionX * inverseLength;
+        }
+        // camera offset rotated so the velocity points up
+        float dot = (axisX * offsetX + axisZ * offsetZ) * (1 - cos);
+        float localX = offsetX * cos - axisZ * offsetY * sin + axisX * dot;
+        float localZ = offsetZ * cos + axisX * offsetY * sin + axisZ * dot;
+        // rotate by the negative angle using half angle identities
+        float halfSin = Math.sqrt((1 - cos) * 0.5F);
+        float halfCos = Math.sqrt((1 + cos) * 0.5F);
+        dest.set(-axisX * halfSin, 0, -axisZ * halfSin, halfCos);
+        dest.rotateY(Math.atan2(localX, localZ) + Mth.PI);
     }
 
     public void renderCameraCopyQuad(VertexConsumer h, Camera camera, float tickPercent) {
@@ -341,10 +375,10 @@ public class CustomParticle extends WeatherParticle {
         float offsetY = (float) (Mth.lerp(tickPercent, this.yo, this.y) - camPos.y());
         float offsetZ = (float) (Mth.lerp(tickPercent, this.zo, this.z) - camPos.z());
 
-        Quaternionf quaternion = new Quaternionf(camera.rotation());
+        Quaternionf quaternion = rotation.set(camera.rotation());
         if (roll != 0) quaternion.rotateZ(Mth.lerp(tickPercent, oRoll, roll));
         //? if <= 1.20.1 {
-        quaternion.mul(Axis.YP.rotation(Mth.PI));
+        quaternion.rotateY(Mth.PI);
         //?}
         this.renderRotatedQuad(h, quaternion, offsetX, offsetY, offsetZ, tickPercent);
     }
@@ -355,9 +389,9 @@ public class CustomParticle extends WeatherParticle {
         float offsetY = (float) (Mth.lerp(tickPercent, this.yo, this.y) - camPos.y());
         float offsetZ = (float) (Mth.lerp(tickPercent, this.zo, this.z) - camPos.z());
 
-        Quaternionf quaternion = new Quaternionf(new AxisAngle4d(Mth.HALF_PI, -1, 0, 0));
+        Quaternionf quaternion = rotation.rotationX(-Mth.HALF_PI);
         if (roll != 0) quaternion.rotateZ(Mth.lerp(tickPercent, oRoll, roll));
-        turnBackfaceFlipways(quaternion, new Vector3f(offsetX, offsetY, offsetZ));
+        turnBackfaceFlipways(quaternion, offsetX, offsetY, offsetZ);
         this.renderRotatedQuad(h, quaternion, offsetX, offsetY, offsetZ, tickPercent);
     }
 
@@ -389,8 +423,7 @@ public class CustomParticle extends WeatherParticle {
     //? if <1.21.9 {
     private void renderVertex(VertexConsumer buffer, Quaternionf quaternion, float x, float y, float z, float xOffset, float yOffset, float quadSize, float u, float v, int packedLight) {
         //? if <= 1.20.1 {
-        Vector3f vec = (new Vector3f(xOffset, yOffset, 0.0F)).rotate(quaternion).mul(quadSize).add(x, y, z);
-        buffer.vertex(vec.x(), vec.y(), vec.z()).uv(u, v).color(rCol, gCol, bCol, alpha).uv2(packedLight).endVertex();
+        addVertex(buffer, quaternion, x, y, z, xOffset, yOffset, quadSize, u, v, packedLight);
         //?} else {
         /*SingleQuadParticleAccessor p = (SingleQuadParticleAccessor) this;
         p.callRenderVertex(buffer, quaternion, x, y, z, xOffset, yOffset, quadSize, u, v, packedLight);

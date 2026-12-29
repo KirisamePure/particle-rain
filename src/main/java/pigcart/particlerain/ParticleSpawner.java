@@ -23,6 +23,9 @@ import pigcart.particlerain.compat.WindLinkCompat;
 import pigcart.particlerain.config.ParticleData;
 import pigcart.particlerain.particle.StreakParticle;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static pigcart.particlerain.config.ConfigManager.getConfig;
 
 public final class ParticleSpawner {
@@ -34,8 +37,11 @@ public final class ParticleSpawner {
     public static int ticksUntilSurfaceFXIdle = 0;
     public static int ticksUntilSkyFXIdle = 0;
     public static int particleCount = 0;
+    /// block particles that can spawn in the current weather. refreshed every tick so config changes apply immediately
+    private static final List<ParticleData> activeBlockFX = new ArrayList<>();
 
     public static void tick(ClientLevel level, Vec3 cameraPos) {
+        updateActiveBlockFX(level);
         if (particleCount >= getConfig().perf.particleAmount) return;
         tickSkyFX(level, cameraPos);
         tickSurfaceFX(level, cameraPos);
@@ -106,6 +112,18 @@ public final class ParticleSpawner {
         return data.density * WindLinkCompat.density(data.id);
     }
 
+    private static void updateActiveBlockFX(ClientLevel level) {
+        activeBlockFX.clear();
+        for (ParticleData data : ParticleLoader.particles.values()) {
+            if (!data.enabled || !data.weather.isCurrent(level)) continue;
+            switch (data.spawnPos) {
+                case BLOCK_SIDES, BLOCK_BOTTOM, BLOCK_TOP -> activeBlockFX.add(data);
+                default -> {}
+            }
+        }
+    }
+
+    // called over a thousand times per tick, so the cheapest checks go first
     public static void tickBlockFX(BlockPos.MutableBlockPos sourcePos, BlockState state, RandomSource random) {
         ClientLevel level = Minecraft.getInstance().level;
         if (noWeatherHere(level, sourcePos)) return;
@@ -113,10 +131,13 @@ public final class ParticleSpawner {
             return;
         }
         spawnAttemptsUntilBlockFXIdle--;
-        if ( !state.getCollisionShape(level, sourcePos).isEmpty() && !isIgnored(state) ) return;
-        for (ParticleData data : ParticleLoader.particles.values()) {
-            if (!data.enabled || !data.weather.isCurrent(level)) continue;
-            final Holder<Biome> biome = level.getBiome(sourcePos);
+        if (activeBlockFX.isEmpty()) return;
+        if (!state.getCollisionShape(level, sourcePos).isEmpty() || isIgnored(state)) return;
+        // only looked up once a particle gets far enough to need them
+        Holder<Biome> biome = null;
+        Precipitation precipitation = null;
+        for (ParticleData data : activeBlockFX) {
+            if (density(data) <= random.nextFloat()) continue;
             final Direction direction = switch (data.spawnPos) {
                 case BLOCK_SIDES -> Direction.Plane.HORIZONTAL.getRandomDirection(random);
                 case BLOCK_BOTTOM -> Direction.DOWN;
@@ -129,12 +150,14 @@ public final class ParticleSpawner {
             final BlockState blockState = level.getBlockState(pos);
             final FluidState fluidState = blockState.getFluidState();
             final VoxelShape collision = blockState.getCollisionShape(level, pos);
-            if ((collision.isEmpty() && fluidState.isEmpty()) || isIgnored(state) ) continue;
-            if ((data.spawnPos == ParticleData.SpawnPos.BLOCK_BOTTOM || data.spawnPos == ParticleData.SpawnPos.BLOCK_SIDES || data.spawnPos == ParticleData.SpawnPos.BLOCK_TOP)
-                    && data.precipitation.contains(VersionUtil.getPrecipitationAt(level, biome, sourcePos))
-                    && density(data) > random.nextFloat()
+            if (collision.isEmpty() && fluidState.isEmpty()) continue;
+            if (biome == null) {
+                biome = level.getBiome(sourcePos);
+                precipitation = VersionUtil.getPrecipitationAt(level, biome, sourcePos);
+            }
+            if (data.precipitation.contains(precipitation)
                     && data.biomeList.contains(biome)
-                    && (data.blockList.contains(level.getBlockState(pos).getBlockHolder()) || data.blockList.contains(level.getBlockState(pos.relative(direction)).getBlockHolder()))
+                    && (data.blockList.contains(blockState.getBlockHolder()) || data.blockList.contains(state.getBlockHolder()))
             ) {
                 if (data.needsSkyAccess && sourcePos.getY() < getHeight(level, sourcePos.getX(), sourcePos.getZ())    ) continue;
                 // get position on block face
