@@ -181,7 +181,11 @@ public class ParticleData {
             @Override
             //? if >=1.21.9 {
             /*public SingleQuadParticle.Layer get() {
+                //? if fabric && 1.21.9 {
+                /^return pigcart.particlerain.particle.render.BehindTranslucentRenderer.LAYER;
+                ^///?} else {
                 return SingleQuadParticle.Layer.TRANSLUCENT;
+                //?}
             }
             *///?} else {
             public ParticleRenderType get() {

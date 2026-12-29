@@ -26,6 +26,12 @@ public class IrisCompat {
                     //?}
                     net.irisshaders.iris.api.v0.IrisProgram.PARTICLES_TRANSLUCENT
             );
+            //? if fabric && 1.21.9 {
+            /^IrisApi.getInstance().assignPipeline(
+                    pigcart.particlerain.particle.render.BehindTranslucentRenderer.WEATHER_PARTICLE,
+                    net.irisshaders.iris.api.v0.IrisProgram.PARTICLES_TRANSLUCENT
+            );
+            ^///?}
         }
         *///?}
     }
